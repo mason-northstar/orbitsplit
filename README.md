@@ -1,14 +1,111 @@
 # OrbitSplit — split any bill, settle on Stellar
 
-Bill-splitting with SEP-7 payment links and Horizon reconciliation: no accounts, no server, the chain is the receipt.
+OrbitSplit turns "you owe me for dinner" into three taps: the organizer enters
+a bill, each payer gets a **SEP-7 payment link** (`web+stellar:pay?…`) that any
+Stellar wallet opens prefilled with their exact share, and settlement is read
+straight back from **Horizon** payment records. No accounts, no server, no
+database, no custody — **the chain is the receipt**.
 
-OrbitSplit turns bill splitting into SEP-7 payment links prefilled with exact share and memo bill id; settlement read from Horizon records, no accounts/server/database. Stroop-exact BigInt math, unit tests 5/5.
+![How OrbitSplit works](docs/architecture.svg)
 
-Verified on Stellar testnet: 30 XLM split 10/10/10, memo os-team-dinner-5x3puz, txs:
-- 3a5860b81bf3a6a700168ab3930454c2f9878d9085674a6c9f5d337b06541127
-- c6e50a199c99d7a8b8b868db2c317b48174b03fdd227508067a7758c058a6b3d
-- bad1372688c563a34cf84ec950db82f82aba4e608535e99a9287fa6a6c52a4a2
+Built for **Stellar Hacks: Full Orbit** (Dec 2026).
 
-## Project files
+## Who it's for
 
-The full project is in `orbitsplit.zip` in this repository. Unzip it to get: README.md, package.json, demo.mjs, test.mjs, src/, web/, evidence.json, LICENSE.
+Friends, roommates, travel groups and small teams who already hold XLM or USDC
+on Stellar and want bill-splitting without a custodial app holding their money
+or their data. Splitwise tracks who owes whom but never moves money; OrbitSplit
+closes the loop — the payment request, the payment and the proof are the same
+artifact.
+
+## What works today
+
+- **Four split modes, all stroop-exact** (BigInt, largest-remainder
+  distribution — shares always sum to the total, nobody is overcharged by
+  rounding): equal, weighted (2:1:1, decimal weights), custom amounts, and
+  itemized (shared items per person + tip/tax spread proportionally).
+- **XLM and issued assets**: Circle USDC presets for testnet/mainnet, or any
+  asset by code + issuer. The issuer is always pinned — a same-named token
+  from another issuer never counts as payment.
+- **SEP-7 links with everything pinned**: destination, amount, asset, memo
+  (the bill id) and network passphrase, so a wallet cannot settle a testnet
+  bill on mainnet or drop the memo reconciliation depends on.
+- **Real address validation**: StrKey base32 + version byte + CRC16 checksum,
+  so a one-character typo in the organizer address is caught before links are
+  shared instead of sending money to a stranger.
+- **Honest reconciliation**: a payment counts only when memo, destination
+  *and* asset match; records are de-duplicated; each share reports
+  settled / partial / overpaid / unpaid with remaining amounts and tx hashes,
+  and payments from addresses not on the bill are surfaced as unknown payers
+  rather than silently credited to someone.
+- **Single-file web UI** (`web/index.html`, no build step, no dependencies):
+  create splits, copy payment links or ready-to-paste chat messages, check
+  settlement with a progress bar, testnet/mainnet toggle. Your last bill is
+  kept only in your browser's localStorage. One click loads the verified
+  testnet demo bill so you can check real settlement against Horizon yourself.
+- **Dependency-free core** (`src/split.js`) with unit tests, shared by the web
+  UI and the CLI demos.
+
+## Try it in 60 seconds
+
+```bash
+node verify-evidence.mjs   # read-only: re-checks the testnet evidence below
+                           # against Horizon. No keys, nothing sent.
+npm install
+npm test                   # unit tests for split / URI / reconcile core
+npm run demo               # live testnet: equal split, pays, reconciles
+npm run demo:v2            # live testnet: weighted split + partial payment
+```
+
+Web UI: open `web/index.html` in any browser (or serve the folder statically)
+and click **"Load the settled demo bill"**, then **"Check Horizon"**.
+
+## On-chain evidence (Stellar testnet)
+
+A real demo run on 2026-12-27 — bill `os-team-dinner-5x3puz`, 30 XLM split
+10/10/10, all settled and reconciled from Horizon:
+
+| Payer | Amount | Transaction |
+|---|---|---|
+| Ava | 10 XLM | [`3a5860b8…41127`](https://stellar.expert/explorer/testnet/tx/3a5860b81bf3a6a700168ab3930454c2f9878d9085674a6c9f5d337b06541127) |
+| Ben | 10 XLM | [`c6e50a19…a6b3d`](https://stellar.expert/explorer/testnet/tx/c6e50a199c99d7a8b8b868db2c317b48174b03fdd227508067a7758c058a6b3d) |
+| Chen | 10 XLM | [`bad13726…a4a2`](https://stellar.expert/explorer/testnet/tx/bad1372688c563a34cf84ec950db82f82aba4e608535e99a9287fa6a6c52a4a2) |
+
+Full record in [`evidence.json`](./evidence.json); `node verify-evidence.mjs`
+re-verifies it against Horizon without trusting the file. Re-running the demos
+creates fresh Friendbot-funded accounts and a new bill each time.
+
+## How it works
+
+1. **Split** — `buildBill()` in `src/split.js` computes exact shares and a
+   bill id (`os-team-dinner-abc123`, ≤28 bytes so it fits a memo).
+2. **Share** — each share becomes a SEP-7 URI plus a plain-text chat message
+   (`shareMessage()`), so links travel through any messenger.
+3. **Settle** — payers confirm in their own wallet; `reconcileBill()` matches
+   Horizon payments to shares by memo + destination + asset and reports
+   per-person status, progress and unknown payers. `reminderMessage()` turns
+   that into a paste-ready nudge for whoever still owes.
+
+## Layout
+
+- `src/split.js` — pure core: stroop math, four split modes, StrKey
+  validation, SEP-7 URIs, bill building, reconciliation, share/reminder text.
+  No dependencies.
+- `web/index.html` — single-file UI (same core logic inlined, Horizon REST).
+- `demo.mjs` / `demo-v2.mjs` — end-to-end testnet demos (`@stellar/stellar-sdk`).
+- `verify-evidence.mjs` — read-only evidence checker (no dependencies).
+- `test.mjs` — unit tests (`node --test`).
+- `evidence.json` — recorded testnet run with transaction hashes.
+
+## Honest status / what's next
+
+Working today: everything above, on testnet, with mainnet selectable in the UI
+and in SEP-7 links (untested with real funds — the organizer needs a trustline
+before receiving USDC). Not yet: QR codes for in-person splits, itemized mode
+in the web UI (core + demo only), payer identity binding beyond the paying
+address, and signed SEP-7 requests (`origin_domain`). Those are the roadmap,
+in that order.
+
+## License
+
+MIT

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="340" viewBox="0 0 960 340" font-family="system-ui, sans-serif">
+  <rect width="960" height="340" fill="#0b1020"/>
+  <text x="480" y="42" fill="#e8ecf8" font-size="26" font-weight="700" text-anchor="middle">OrbitSplit — no server, the chain is the receipt</text>
+
+  <g font-size="15">
+    <rect x="30" y="90" width="200" height="120" rx="14" fill="#151c33" stroke="#2a3557"/>
+    <text x="130" y="122" fill="#7ee0c3" font-weight="700" text-anchor="middle">1 · Organizer</text>
+    <text x="130" y="148" fill="#e8ecf8" text-anchor="middle">equal / weighted /</text>
+    <text x="130" y="170" fill="#e8ecf8" text-anchor="middle">custom / itemized split</text>
+    <text x="130" y="192" fill="#aab4d4" text-anchor="middle">stroop-exact math</text>
+
+    <rect x="285" y="90" width="200" height="120" rx="14" fill="#151c33" stroke="#2a3557"/>
+    <text x="385" y="122" fill="#7ee0c3" font-weight="700" text-anchor="middle">2 · SEP-7 links</text>
+    <text x="385" y="148" fill="#e8ecf8" text-anchor="middle">web+stellar:pay</text>
+    <text x="385" y="170" fill="#e8ecf8" text-anchor="middle">amount · asset · network</text>
+    <text x="385" y="192" fill="#aab4d4" text-anchor="middle">memo = bill id</text>
+
+    <rect x="540" y="90" width="200" height="120" rx="14" fill="#151c33" stroke="#2a3557"/>
+    <text x="640" y="122" fill="#7ee0c3" font-weight="700" text-anchor="middle">3 · Payers' wallets</text>
+    <text x="640" y="148" fill="#e8ecf8" text-anchor="middle">any Stellar wallet</text>
+    <text x="640" y="170" fill="#e8ecf8" text-anchor="middle">opens link prefilled,</text>
+    <text x="640" y="192" fill="#aab4d4" text-anchor="middle">payer confirms &amp; signs</text>
+
+    <rect x="795" y="90" width="140" height="120" rx="14" fill="#151c33" stroke="#5b8cff"/>
+    <text x="865" y="122" fill="#7ee0c3" font-weight="700" text-anchor="middle">Stellar</text>
+    <text x="865" y="148" fill="#e8ecf8" text-anchor="middle">XLM / USDC</text>
+    <text x="865" y="170" fill="#e8ecf8" text-anchor="middle">settles in</text>
+    <text x="865" y="192" fill="#aab4d4" text-anchor="middle">~5 seconds</text>
+
+    <path d="M230 150 H278" stroke="#5b8cff" stroke-width="3" marker-end="url(#arrow)"/>
+    <path d="M485 150 H533" stroke="#5b8cff" stroke-width="3" marker-end="url(#arrow)"/>
+    <path d="M740 150 H788" stroke="#5b8cff" stroke-width="3" marker-end="url(#arrow)"/>
+
+    <rect x="285" y="248" width="455" height="62" rx="14" fill="#1a2340" stroke="#2a3557"/>
+    <text x="512" y="274" fill="#7ee0c3" font-weight="700" text-anchor="middle">4 · Horizon reconciliation</text>
+    <text x="512" y="296" fill="#e8ecf8" text-anchor="middle">memo + destination + asset → paid / partial / overpaid / unknown</text>
+    <path d="M865 210 V279 H748" stroke="#5b8cff" stroke-width="3" fill="none" marker-end="url(#arrow)"/>
+    <path d="M285 279 H130 V218" stroke="#5b8cff" stroke-width="3" fill="none" marker-end="url(#arrow)"/>
+  </g>
+  <defs>
+    <marker id="arrow" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+      <path d="M0 0 L9 4.5 L0 9 z" fill="#5b8cff"/>
+    </marker>
+  </defs>
+</svg>

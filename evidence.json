@@ -1,0 +1,57 @@
+{
+  "network": "testnet",
+  "bill": {
+    "id": "os-team-dinner-5x3puz",
+    "title": "Team dinner",
+    "totalXlm": "30",
+    "organizer": "GD74Q5JCXLIICLZEQTBGWWB4I54F6T7BAPGVQ25PGGPZOQBSBGAQTZ7H",
+    "shares": [
+      {
+        "name": "Ava",
+        "payerAddress": "GBK4CBBGIRYSLSJ56AOQK5GVIXAIQXLZWET5422NSG3UH477QSGB3II3",
+        "amountXlm": "10",
+        "payUri": "web+stellar:pay?destination=GD74Q5JCXLIICLZEQTBGWWB4I54F6T7BAPGVQ25PGGPZOQBSBGAQTZ7H&amount=10&memo=os-team-dinner-5x3puz&memo_type=MEMO_TEXT&msg=OrbitSplit%3A+Team+dinner",
+        "paidXlm": "10",
+        "settled": true
+      },
+      {
+        "name": "Ben",
+        "payerAddress": "GAFLZKNFVOZKTDNE5OVEFFUNVP5YXAF7RR43JOTFE2QRNCYP5QF7PBJP",
+        "amountXlm": "10",
+        "payUri": "web+stellar:pay?destination=GD74Q5JCXLIICLZEQTBGWWB4I54F6T7BAPGVQ25PGGPZOQBSBGAQTZ7H&amount=10&memo=os-team-dinner-5x3puz&memo_type=MEMO_TEXT&msg=OrbitSplit%3A+Team+dinner",
+        "paidXlm": "10",
+        "settled": true
+      },
+      {
+        "name": "Chen",
+        "payerAddress": "GDYOELNB37SZHYE2QRRGU47FUUMUFO6R2G4L3DJEWK5MBIU3NN3ZTFGH",
+        "amountXlm": "10",
+        "payUri": "web+stellar:pay?destination=GD74Q5JCXLIICLZEQTBGWWB4I54F6T7BAPGVQ25PGGPZOQBSBGAQTZ7H&amount=10&memo=os-team-dinner-5x3puz&memo_type=MEMO_TEXT&msg=OrbitSplit%3A+Team+dinner",
+        "paidXlm": "10",
+        "settled": true
+      }
+    ],
+    "allSettled": true
+  },
+  "transactions": [
+    {
+      "payer": "Ava",
+      "amountXlm": "10",
+      "hash": "3a5860b81bf3a6a700168ab3930454c2f9878d9085674a6c9f5d337b06541127",
+      "explorer": "https://stellar.expert/explorer/testnet/tx/3a5860b81bf3a6a700168ab3930454c2f9878d9085674a6c9f5d337b06541127"
+    },
+    {
+      "payer": "Ben",
+      "amountXlm": "10",
+      "hash": "c6e50a199c99d7a8b8b868db2c317b48174b03fdd227508067a7758c058a6b3d",
+      "explorer": "https://stellar.expert/explorer/testnet/tx/c6e50a199c99d7a8b8b868db2c317b48174b03fdd227508067a7758c058a6b3d"
+    },
+    {
+      "payer": "Chen",
+      "amountXlm": "10",
+      "hash": "bad1372688c563a34cf84ec950db82f82aba4e608535e99a9287fa6a6c52a4a2",
+      "explorer": "https://stellar.expert/explorer/testnet/tx/bad1372688c563a34cf84ec950db82f82aba4e608535e99a9287fa6a6c52a4a2"
+    }
+  ],
+  "runAt": "2026-12-27T14:02:35.381Z"
+}

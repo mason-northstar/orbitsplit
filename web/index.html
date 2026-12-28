@@ -1,0 +1,629 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OrbitSplit — split any bill, settle on Stellar</title>
+<meta name="description" content="Split a bill with friends and settle in XLM or USDC on Stellar. SEP-7 payment links, Horizon reconciliation, no accounts and no server — the chain is the receipt.">
+<style>
+  :root{
+    --bg:#0b1020; --card:#151c33; --card2:#1a2340; --line:#2a3557;
+    --text:#e8ecf8; --muted:#aab4d4; --accent:#5b8cff; --accent2:#7ee0c3;
+    --ok:#5ee08a; --warn:#ffcf6e; --bad:#ff8a8a;
+  }
+  *{box-sizing:border-box}
+  body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;max-width:780px;margin:0 auto;padding:2rem 1rem 3rem;background:var(--bg);color:var(--text);line-height:1.5}
+  h1{font-size:2.1rem;margin:.2rem 0}
+  h2{font-size:1.15rem;margin:.2rem 0 .6rem}
+  h3{margin:.4rem 0}
+  .tagline{color:var(--muted);margin:.2rem 0 1rem}
+  .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.7rem;margin:1rem 0}
+  .step{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:.8rem 1rem}
+  .step b{color:var(--accent2)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:1.1rem 1.2rem;margin:1rem 0}
+  label{display:block;margin:.7rem 0 .25rem;font-size:.88rem;color:var(--muted)}
+  input,select,textarea{width:100%;padding:.55rem .65rem;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:inherit}
+  textarea{min-height:5.2rem;resize:vertical}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:.8rem}
+  @media(max-width:560px){.row{grid-template-columns:1fr}}
+  button{background:var(--accent);color:#fff;border:0;padding:.6rem 1.1rem;border-radius:8px;cursor:pointer;font:inherit;margin:.8rem .5rem 0 0}
+  button.secondary{background:var(--card2);border:1px solid var(--line);color:var(--text)}
+  button.small{padding:.35rem .7rem;font-size:.85rem;margin-top:.4rem}
+  button:hover{filter:brightness(1.12)}
+  code{word-break:break-all;font-size:.8rem;color:#9fd0ff}
+  a{color:#9fd0ff}
+  .hint{font-size:.85rem;color:var(--muted)}
+  .error{color:var(--bad);white-space:pre-wrap}
+  .ok{color:var(--ok)} .wait{color:var(--warn)} .bad{color:var(--bad)}
+  .share{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:.8rem 1rem;margin:.6rem 0}
+  .share .amt{font-size:1.15rem;font-weight:650}
+  .bar{height:12px;background:var(--bg);border:1px solid var(--line);border-radius:99px;overflow:hidden;margin:.6rem 0}
+  .bar>div{height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));width:0;transition:width .4s}
+  .pill{display:inline-block;padding:.05rem .55rem;border-radius:99px;border:1px solid var(--line);font-size:.8rem;margin-left:.4rem}
+  footer{color:var(--muted);font-size:.88rem;margin-top:2rem}
+</style>
+</head>
+<body>
+<h1>🛰️ OrbitSplit</h1>
+<p class="tagline">Split any bill, settle on Stellar. Each payer gets a SEP-7 payment
+link any Stellar wallet opens prefilled with their exact share; the memo carries the
+bill id, so who paid is read straight back from Horizon. No accounts, no server,
+no database — <strong>the chain is the receipt</strong>.</p>
+
+<div class="steps">
+  <div class="step"><b>1 · Split</b><br>Equal, weighted or custom shares in XLM or USDC — stroop-exact, always summing to the total.</div>
+  <div class="step"><b>2 · Share</b><br>Send each payer their payment link in any chat app. Their wallet prefills amount, asset, network and memo.</div>
+  <div class="step"><b>3 · Settle</b><br>Check settlement against Horizon: paid, partial, overpaid and unknown payers, with transaction links.</div>
+</div>
+
+<div class="card">
+  <h2>▶ See it working on real testnet data</h2>
+  <p class="hint">Loads the verified 2026-12-27 demo bill (30 XLM, three payers, all
+  settled on Stellar testnet), then check settlement against Horizon yourself.</p>
+  <button id="evidenceBtn" class="secondary">Load the settled demo bill</button>
+</div>
+
+<div class="card">
+  <h2>Create a split</h2>
+  <div class="row">
+    <div>
+      <label for="network">Network</label>
+      <select id="network">
+        <option value="testnet" selected>Testnet (free, for trying it out)</option>
+        <option value="mainnet">Mainnet (real money)</option>
+      </select>
+    </div>
+    <div>
+      <label for="asset">Asset</label>
+      <select id="asset">
+        <option value="XLM" selected>XLM (native)</option>
+        <option value="USDC">USDC (Circle)</option>
+        <option value="custom">Other asset (code + issuer)…</option>
+      </select>
+    </div>
+  </div>
+  <div class="row" id="customAssetRow" hidden>
+    <div>
+      <label for="assetCode">Asset code</label>
+      <input id="assetCode" placeholder="e.g. EURC" maxlength="12">
+    </div>
+    <div>
+      <label for="assetIssuer">Asset issuer address</label>
+      <input id="assetIssuer" placeholder="G…">
+    </div>
+  </div>
+  <p class="hint" id="trustlineHint" hidden>⚠️ For issued assets like USDC, the organizer
+  account needs a trustline to that asset before it can receive payments.</p>
+
+  <label for="organizer">Your Stellar address (organizer — payments land here)</label>
+  <input id="organizer" placeholder="G…" autocomplete="off" spellcheck="false">
+  <div class="row">
+    <div>
+      <label for="title">Bill title</label>
+      <input id="title" value="Team dinner">
+    </div>
+    <div>
+      <label for="mode">Split mode</label>
+      <select id="mode">
+        <option value="equal" selected>Equal shares</option>
+        <option value="weighted">Weighted (e.g. 2 : 1 : 1)</option>
+        <option value="custom">Custom amounts</option>
+      </select>
+    </div>
+  </div>
+  <label for="total">Total amount</label>
+  <input id="total" type="text" inputmode="decimal" value="30">
+  <label for="payers">Payers — one per line: <code>Name | weight or amount | Stellar address (optional)</code></label>
+  <textarea id="payers" spellcheck="false">Ava
+Ben
+Chen</textarea>
+  <p class="hint">The address is optional, but with it settlement can be matched per
+  person instead of just listed. In weighted/custom mode the middle field is the
+  weight or the exact amount; in equal mode leave it out.</p>
+  <button id="make">Create split links</button>
+  <p class="error" id="formError" role="alert"></p>
+  <div id="out"></div>
+</div>
+
+<div class="card">
+  <h2>Check settlement</h2>
+  <div class="row">
+    <div>
+      <label for="checkNetwork">Network</label>
+      <select id="checkNetwork">
+        <option value="testnet" selected>Testnet</option>
+        <option value="mainnet">Mainnet</option>
+      </select>
+    </div>
+    <div>
+      <label for="checkBill">Bill id (memo)</label>
+      <input id="checkBill" placeholder="os-team-dinner-abc123" spellcheck="false">
+    </div>
+  </div>
+  <label for="checkAddr">Organizer address</label>
+  <input id="checkAddr" placeholder="G…" autocomplete="off" spellcheck="false">
+  <button id="check">Check Horizon</button>
+  <div id="checkOut"></div>
+</div>
+
+<footer>
+  <p><strong>Honest status:</strong> equal / weighted / custom splits in XLM and issued
+  assets (USDC preset) work end to end; itemized splits with tip live in the core
+  library and CLI demo. Settlement matching needs payer addresses to attribute
+  payments per person — without them, payments are listed but not credited to a name.
+  QR codes are next. This page stores your last bill only in your browser
+  (localStorage); the only network calls are to Horizon when you check settlement.</p>
+</footer>
+
+<script>
+"use strict";
+// ---- core (mirrors src/split.js; keep the two in sync) --------------------
+const STROOPS = 10000000n;
+const NETWORKS = {
+  testnet: { passphrase: "Test SDF Network ; September 2015",
+             horizon: "https://horizon-testnet.stellar.org",
+             explorerTx: "https://stellar.expert/explorer/testnet/tx/" },
+  mainnet: { passphrase: "Public Global Stellar Network ; September 2015",
+             horizon: "https://horizon.stellar.org",
+             explorerTx: "https://stellar.expert/explorer/public/tx/" },
+};
+const USDC_ISSUERS = {
+  testnet: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+  mainnet: "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+};
+
+function toStroops(x) {
+  const s = String(x).trim();
+  if (!/^\d+(\.\d{1,7})?$/.test(s)) throw new Error("invalid amount: " + x);
+  const [w, f = ""] = s.split(".");
+  return BigInt(w) * STROOPS + BigInt(f.padEnd(7, "0"));
+}
+function toAmount(v) {
+  v = BigInt(v);
+  const sign = v < 0n ? "-" : "";
+  if (v < 0n) v = -v;
+  const w = v / STROOPS;
+  const f = (v % STROOPS).toString().padStart(7, "0").replace(/0+$/, "");
+  return sign + (f ? w + "." + f : "" + w);
+}
+// Largest-remainder distribution: shares always sum exactly to the total.
+function distribute(total, weights) {
+  const W = weights.reduce((a, w) => a + w, 0n);
+  if (W <= 0n) throw new Error("weights must sum to more than zero");
+  const raw = weights.map((w) => total * w);
+  const shares = raw.map((r) => r / W);
+  let leftover = total - shares.reduce((a, s) => a + s, 0n);
+  const order = weights.map((w, i) => ({ i, rem: raw[i] % W }))
+    .sort((a, b) => (a.rem === b.rem ? a.i - b.i : a.rem > b.rem ? -1 : 1));
+  for (const { i } of order) { if (leftover <= 0n) break; shares[i] += 1n; leftover -= 1n; }
+  return shares;
+}
+function weightScaled(weight) {
+  const s = String(weight).trim();
+  if (!/^\d+(\.\d{1,6})?$/.test(s)) throw new Error("invalid weight: " + weight);
+  const [w, f = ""] = s.split(".");
+  return BigInt(w) * 1000000n + BigInt(f.padEnd(6, "0"));
+}
+// StrKey validation: base32 + version byte + CRC16 checksum, so a mistyped
+// address is caught here instead of sending money to a stranger.
+const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+function crc16(bytes) {
+  let crc = 0;
+  for (const byte of bytes) {
+    crc ^= byte << 8;
+    for (let i = 0; i < 8; i++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+  }
+  return crc;
+}
+function isValidAddress(address) {
+  if (typeof address !== "string" || !/^G[A-Z2-7]{55}$/.test(address)) return false;
+  let bits = 0, value = 0;
+  const bytes = [];
+  for (const ch of address) {
+    value = (value << 5) | B32.indexOf(ch);
+    bits += 5;
+    if (bits >= 8) { bytes.push((value >>> (bits - 8)) & 0xff); bits -= 8; }
+  }
+  if (bytes.length !== 35 || bytes[0] !== 48) return false;
+  const expected = crc16(bytes.slice(0, 33));
+  return bytes[33] === (expected & 0xff) && bytes[34] === (expected >> 8);
+}
+function sep7Uri({ destination, amount, memo, message, asset, network }) {
+  const q = new URLSearchParams({ destination, amount: toAmount(toStroops(amount)) });
+  if (asset.issuer) { q.set("asset_code", asset.code); q.set("asset_issuer", asset.issuer); }
+  if (memo) { q.set("memo", memo); q.set("memo_type", "MEMO_TEXT"); }
+  q.set("network_passphrase", NETWORKS[network].passphrase);
+  if (message) q.set("msg", message.slice(0, 300));
+  return "web+stellar:pay?" + q.toString();
+}
+
+// ---- tiny DOM helpers (textContent only: payer names/titles are user input
+// and must never be parsed as HTML) -----------------------------------------
+const $ = (id) => document.getElementById(id);
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+async function copyText(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+  if (btn) { const old = btn.textContent; btn.textContent = "Copied ✓"; setTimeout(() => btn.textContent = old, 1500); }
+}
+
+// ---- bill creation ----------------------------------------------------------
+let currentBill = null;
+
+function parsePayers(text) {
+  const payers = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    const fields = line.split("|").map((s) => s.trim());
+    const payer = { name: fields[0], middle: null, address: null };
+    for (const field of fields.slice(1)) {
+      if (!field) continue;
+      if (/^G[A-Z2-7]{55}$/.test(field)) payer.address = field;
+      else payer.middle = field;
+    }
+    payers.push(payer);
+  }
+  return payers;
+}
+
+function selectedAsset(network) {
+  const choice = $("asset").value;
+  if (choice === "XLM") return { code: "XLM", issuer: null };
+  if (choice === "USDC") return { code: "USDC", issuer: USDC_ISSUERS[network] };
+  const code = $("assetCode").value.trim();
+  const issuer = $("assetIssuer").value.trim();
+  if (!/^[A-Za-z0-9]{1,12}$/.test(code)) throw new Error("Enter a valid asset code (1–12 letters/digits).");
+  if (!isValidAddress(issuer)) throw new Error("Enter a valid asset issuer address (checksum failed — check for typos).");
+  return { code, issuer };
+}
+
+function buildBillFromForm(forcedBillId) {
+  const network = $("network").value;
+  const organizer = $("organizer").value.trim();
+  if (!isValidAddress(organizer)) {
+    throw new Error("Enter a valid organizer Stellar address (checksum failed — check for typos).");
+  }
+  const title = $("title").value.trim() || "Bill";
+  const mode = $("mode").value;
+  const payers = parsePayers($("payers").value);
+  if (payers.length < 1) throw new Error("Add at least one payer.");
+  const names = payers.map((p) => p.name);
+  if (names.some((n) => !n)) throw new Error("Every payer needs a name.");
+  if (new Set(names.map((n) => n.toLowerCase())).size !== names.length) {
+    throw new Error("Payer names must be unique.");
+  }
+  for (const p of payers) {
+    if (p.address && !isValidAddress(p.address)) {
+      throw new Error("Invalid Stellar address for " + p.name + " (checksum failed).");
+    }
+  }
+  const known = payers.map((p) => p.address).filter(Boolean);
+  if (new Set(known).size !== known.length) throw new Error("Two payers share the same address.");
+
+  let totalStroops;
+  let shareStroops;
+  if (mode === "custom") {
+    shareStroops = payers.map((p) => {
+      if (p.middle === null) throw new Error("Custom mode: give " + p.name + " an amount, e.g. “" + p.name + " | 12.5”.");
+      return toStroops(p.middle);
+    });
+    const sum = shareStroops.reduce((a, s) => a + s, 0n);
+    const totalText = $("total").value.trim();
+    totalStroops = totalText ? toStroops(totalText) : sum;
+    if (sum !== totalStroops) {
+      throw new Error("Custom shares sum to " + toAmount(sum) + ", not the total " + toAmount(totalStroops) + ".");
+    }
+  } else {
+    totalStroops = toStroops($("total").value);
+    if (mode === "weighted") {
+      shareStroops = distribute(totalStroops, payers.map((p) => weightScaled(p.middle ?? "1")));
+    } else {
+      shareStroops = distribute(totalStroops, payers.map(() => 1n));
+    }
+  }
+  if (totalStroops <= 0n) throw new Error("Total must be greater than zero.");
+
+  const asset = selectedAsset(network);
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 18) || "bill";
+  const billId = forcedBillId || ("os-" + slug + "-" + Date.now().toString(36).slice(-6)).slice(0, 28);
+  const shares = payers.map((p, i) => ({
+    name: p.name,
+    payerAddress: p.address,
+    amount: toAmount(shareStroops[i]),
+    payUri: shareStroops[i] > 0n
+      ? sep7Uri({ destination: organizer, amount: toAmount(shareStroops[i]), memo: billId,
+                  message: "OrbitSplit: " + title + " (" + p.name + "'s share)", asset, network })
+      : null,
+  }));
+  return { id: billId, title, mode, network, asset, total: toAmount(totalStroops), organizer, shares };
+}
+
+function shareMessage(bill, share) {
+  const lines = ["🧾 " + bill.title + " — " + share.name + ", your share is " + share.amount + " " + bill.asset.code + "."];
+  if (share.payUri) lines.push("Pay in your Stellar wallet: " + share.payUri);
+  lines.push("Memo (bill id): " + bill.id + " · Network: " + bill.network);
+  return lines.join("\n");
+}
+
+function renderBill(bill) {
+  const out = $("out");
+  out.replaceChildren();
+  const head = el("p");
+  head.append("Bill id (memo): ");
+  head.appendChild(el("code", bill.id));
+  head.append(" · Total " + bill.total + " " + bill.asset.code + " on " + bill.network);
+  out.appendChild(head);
+
+  for (const share of bill.shares) {
+    const card = el("div", undefined, "share");
+    const line = el("div");
+    line.appendChild(el("strong", share.name));
+    line.append(" owes ");
+    line.appendChild(el("span", share.amount + " " + bill.asset.code, "amt"));
+    if (share.payerAddress) line.appendChild(el("span", share.payerAddress.slice(0, 6) + "…", "pill"));
+    card.appendChild(line);
+    if (share.payUri) {
+      const linkLine = el("div");
+      const a = el("a", "Pay in wallet");
+      a.href = share.payUri;
+      linkLine.appendChild(a);
+      linkLine.append(" · ");
+      linkLine.appendChild(el("code", share.payUri));
+      card.appendChild(linkLine);
+      const copyBtn = el("button", "Copy payment link", "secondary small");
+      copyBtn.onclick = () => copyText(share.payUri, copyBtn);
+      const msgBtn = el("button", "Copy chat message", "secondary small");
+      msgBtn.onclick = () => copyText(shareMessage(bill, share), msgBtn);
+      card.append(copyBtn, msgBtn);
+    } else {
+      card.appendChild(el("div", "Nothing to pay 🎉", "ok"));
+    }
+    out.appendChild(card);
+  }
+  const allBtn = el("button", "Copy all chat messages", "secondary");
+  allBtn.onclick = () => copyText(bill.shares.map((s) => shareMessage(bill, s)).join("\n\n"), allBtn);
+  out.appendChild(allBtn);
+  if (navigator.share) {
+    const shareBtn = el("button", "Share…", "secondary");
+    shareBtn.onclick = () => navigator.share({
+      title: "OrbitSplit: " + bill.title,
+      text: bill.shares.map((s) => shareMessage(bill, s)).join("\n\n"),
+    }).catch(() => {});
+    out.appendChild(shareBtn);
+  }
+}
+
+function saveState() {
+  try {
+    localStorage.setItem("orbitsplit-v2", JSON.stringify({
+      network: $("network").value, asset: $("asset").value,
+      assetCode: $("assetCode").value, assetIssuer: $("assetIssuer").value,
+      organizer: $("organizer").value, title: $("title").value,
+      mode: $("mode").value, total: $("total").value, payers: $("payers").value,
+      bill: currentBill,
+    }));
+  } catch { /* private mode etc. — the app still works without persistence */ }
+}
+function restoreState() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("orbitsplit-v2") || "null");
+    if (!saved) return;
+    for (const id of ["network", "asset", "assetCode", "assetIssuer", "organizer", "title", "mode", "total", "payers"]) {
+      if (saved[id] !== undefined) $(id).value = saved[id];
+    }
+    if (saved.bill) {
+      currentBill = saved.bill;
+      renderBill(currentBill);
+      $("checkNetwork").value = currentBill.network;
+      $("checkAddr").value = currentBill.organizer;
+      $("checkBill").value = currentBill.id;
+    }
+  } catch { /* corrupted saved state: start fresh */ }
+}
+
+function createBill(forcedBillId) {
+  $("formError").textContent = "";
+  try {
+    currentBill = buildBillFromForm(forcedBillId);
+  } catch (e) {
+    $("formError").textContent = e.message;
+    return;
+  }
+  renderBill(currentBill);
+  $("checkNetwork").value = currentBill.network;
+  $("checkAddr").value = currentBill.organizer;
+  $("checkBill").value = currentBill.id;
+  saveState();
+}
+$("make").onclick = () => createBill(null);
+
+// The settled demo bill from evidence.json (Stellar testnet, 2026-12-27).
+$("evidenceBtn").onclick = () => {
+  $("network").value = "testnet";
+  $("asset").value = "XLM";
+  $("organizer").value = "GD74Q5JCXLIICLZEQTBGWWB4I54F6T7BAPGVQ25PGGPZOQBSBGAQTZ7H";
+  $("title").value = "Team dinner";
+  $("mode").value = "equal";
+  $("total").value = "30";
+  $("payers").value = [
+    "Ava | | GBK4CBBGIRYSLSJ56AOQK5GVIXAIQXLZWET5422NSG3UH477QSGB3II3",
+    "Ben | | GAFLZKNFVOZKTDNE5OVEFFUNVP5YXAF7RR43JOTFE2QRNCYP5QF7PBJP",
+    "Chen | | GDYOELNB37SZHYE2QRRGU47FUUMUFO6R2G4L3DJEWK5MBIU3NN3ZTFGH",
+  ].join("\n");
+  syncAssetUi();
+  createBill("os-team-dinner-5x3puz");
+  $("check").scrollIntoView({ behavior: "smooth", block: "center" });
+};
+
+function syncAssetUi() {
+  $("customAssetRow").hidden = $("asset").value !== "custom";
+  $("trustlineHint").hidden = $("asset").value === "XLM";
+}
+$("asset").onchange = syncAssetUi;
+
+// ---- settlement check -------------------------------------------------------
+async function fetchJson(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error("Horizon returned HTTP " + res.status + (res.status === 404 ? " (account not found on this network?)" : ""));
+  return res.json();
+}
+
+// Payments to the organizer (paginated, newest first), each annotated with
+// its transaction memo. Memo lookup is batched and de-duplicated by hash.
+async function fetchBillPayments(network, organizer, billId) {
+  const base = NETWORKS[network].horizon;
+  let url = base + "/accounts/" + organizer + "/payments?limit=50&order=desc";
+  const records = [];
+  for (let page = 0; page < 5 && url; page++) {
+    const data = await fetchJson(url);
+    records.push(...data._embedded.records);
+    const next = data._links && data._links.next && data._links.next.href;
+    url = next && next.startsWith(base) ? next : null;
+    if (data._embedded.records.length < 50) break;
+  }
+  const incoming = records.filter((r) => r.type === "payment" && r.to === organizer);
+  const hashes = [...new Set(incoming.map((r) => r.transaction_hash))];
+  const memoByHash = new Map();
+  for (let i = 0; i < hashes.length; i += 10) {
+    const batch = hashes.slice(i, i + 10);
+    const txs = await Promise.all(batch.map((h) => fetchJson(base + "/transactions/" + h).catch(() => null)));
+    batch.forEach((h, k) => memoByHash.set(h, txs[k] ? txs[k].memo : null));
+  }
+  const seen = new Set();
+  return incoming
+    .filter((r) => memoByHash.get(r.transaction_hash) === billId)
+    .filter((r) => (seen.has(r.id) ? false : (seen.add(r.id), true)))
+    .map((r) => ({
+      from: r.from, amount: r.amount, assetType: r.asset_type,
+      assetCode: r.asset_code || null, assetIssuer: r.asset_issuer || null,
+      hash: r.transaction_hash,
+    }));
+}
+
+function assetMatches(billAsset, payment) {
+  if (!billAsset || !billAsset.issuer) return payment.assetType === "native";
+  return payment.assetCode === billAsset.code && payment.assetIssuer === billAsset.issuer;
+}
+
+$("check").onclick = async () => {
+  const out = $("checkOut");
+  const network = $("checkNetwork").value;
+  const addr = $("checkAddr").value.trim();
+  const billId = $("checkBill").value.trim();
+  out.replaceChildren(el("p", "Querying Horizon " + network + "…", "hint"));
+  if (!isValidAddress(addr)) {
+    out.replaceChildren(el("p", "Enter a valid organizer address (checksum failed — check for typos).", "error"));
+    return;
+  }
+  if (!billId) {
+    out.replaceChildren(el("p", "Enter the bill id (memo).", "error"));
+    return;
+  }
+  try {
+    const payments = await fetchBillPayments(network, addr, billId);
+    const bill = currentBill && currentBill.id === billId && currentBill.organizer === addr
+      ? currentBill : null;
+    const relevant = payments.filter((p) => assetMatches(bill && bill.asset, p));
+    out.replaceChildren();
+
+    if (relevant.length === 0) {
+      out.appendChild(el("p", "No payments with that memo yet. If someone just paid, give Horizon a few seconds and check again.", "wait"));
+      return;
+    }
+
+    const byPayer = new Map();
+    for (const p of relevant) {
+      const entry = byPayer.get(p.from) || { paid: 0n, hashes: [] };
+      entry.paid += toStroops(p.amount);
+      entry.hashes.push(p.hash);
+      byPayer.set(p.from, entry);
+    }
+    const code = bill ? bill.asset.code : "XLM";
+    const explorer = NETWORKS[network].explorerTx;
+    const txLinks = (hashes) => {
+      const span = el("span");
+      hashes.forEach((h, i) => {
+        if (i) span.append(", ");
+        const a = el("a", "tx " + h.slice(0, 8) + "…");
+        a.href = explorer + h;
+        a.target = "_blank";
+        a.rel = "noopener";
+        span.appendChild(a);
+      });
+      return span;
+    };
+
+    if (bill) {
+      let totalDue = 0n, totalPaidKnown = 0n, settledCount = 0;
+      const rows = [];
+      for (const share of bill.shares) {
+        const due = toStroops(share.amount);
+        const entry = share.payerAddress ? byPayer.get(share.payerAddress) : undefined;
+        const paid = entry ? entry.paid : 0n;
+        totalDue += due;
+        totalPaidKnown += paid;
+        const status = due === 0n || paid === due ? ["settled", "ok"]
+          : paid > due ? ["overpaid by " + toAmount(paid - due), "wait"]
+          : paid > 0n ? ["partial — " + toAmount(due - paid) + " left", "wait"]
+          : ["unpaid", "bad"];
+        if (paid >= due) settledCount++;
+        const row = el("p");
+        row.appendChild(el("strong", share.name));
+        row.append(": " + toAmount(paid) + " / " + share.amount + " " + code + " ");
+        row.appendChild(el("span", status[0], status[1]));
+        if (entry) { row.append(" · "); row.appendChild(txLinks(entry.hashes)); }
+        if (!share.payerAddress) row.appendChild(el("span", " (no address on bill — cannot attribute)", "hint"));
+        rows.push(row);
+      }
+      const pct = totalDue === 0n ? 100 : Math.min(100, Number(totalPaidKnown * 10000n / totalDue) / 100);
+      out.appendChild(el("h3", settledCount + "/" + bill.shares.length + " settled · " + pct + "% of " + bill.total + " " + code));
+      const bar = el("div", undefined, "bar");
+      const fill = el("div");
+      fill.style.width = pct + "%";
+      bar.appendChild(fill);
+      out.appendChild(bar);
+      rows.forEach((r) => out.appendChild(r));
+      const known = new Set(bill.shares.map((s) => s.payerAddress).filter(Boolean));
+      for (const [from, entry] of byPayer) {
+        if (known.has(from)) continue;
+        const row = el("p");
+        row.appendChild(el("span", "Unknown payer ", "wait"));
+        row.appendChild(el("code", from));
+        row.append(": " + toAmount(entry.paid) + " " + code + " · ");
+        row.appendChild(txLinks(entry.hashes));
+        out.appendChild(row);
+      }
+    } else {
+      out.appendChild(el("h3", relevant.length + " payment(s) with memo " + billId));
+      out.appendChild(el("p", "Create or restore the bill above to match payments to named shares.", "hint"));
+      for (const [from, entry] of byPayer) {
+        const row = el("p");
+        row.appendChild(el("code", from));
+        row.append(": " + toAmount(entry.paid) + " " + code + " · ");
+        row.appendChild(txLinks(entry.hashes));
+        out.appendChild(row);
+      }
+    }
+  } catch (e) {
+    out.replaceChildren(el("p", "Horizon query failed: " + e.message, "error"));
+  }
+};
+
+restoreState();
+syncAssetUi();
+</script>
+</body>
+</html>
