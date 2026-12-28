@@ -1,0 +1,28 @@
+name: unpack-v2
+on:
+  push:
+    paths: ['orbitsplit-v2-public.zip']
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack v2 public files
+        run: |
+          mkdir -p /tmp/unpack
+          unzip -o orbitsplit-v2-public.zip -d /tmp/unpack
+          find /tmp/unpack -type f | sort
+          if [ -f /tmp/unpack/README.md ]; then SRC=/tmp/unpack; else SRC=$(find /tmp/unpack -maxdepth 3 -name README.md -printf '%h\n' | head -1); fi
+          echo "SRC=$SRC"
+          cp -a "$SRC"/. .
+          rm -f orbitsplit-v2-public.zip orbitsplit.zip .github/workflows/unpack.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "OrbitSplit v2: 13 public files"
+          git push
+      - name: Verify evidence
+        run: node verify-evidence.mjs
