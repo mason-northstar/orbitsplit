@@ -41,10 +41,17 @@
   .bar>div{height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));width:0;transition:width .4s}
   .pill{display:inline-block;padding:.05rem .55rem;border-radius:99px;border:1px solid var(--line);font-size:.8rem;margin-left:.4rem}
   footer{color:var(--muted);font-size:.88rem;margin-top:2rem}
+  .badge{display:inline-block;padding:.15rem .7rem;border-radius:99px;font-size:.82rem;font-weight:700;border:1px solid var(--accent2);color:var(--accent2);vertical-align:middle;margin-left:.5rem}
+  .badge.mainnet{border-color:var(--warn);color:var(--warn)}
+  .evidence{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:.8rem 1rem;margin:.6rem 0;font-size:.9rem}
+  .evidence .checks{color:var(--muted);font-size:.85rem;margin-top:.35rem}
+  .summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:.6rem;margin:.7rem 0}
+  .summary div{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:.6rem .8rem}
+  .summary b{display:block;font-size:1.15rem}
 </style>
 </head>
 <body>
-<h1>🛰️ OrbitSplit</h1>
+<h1>🛰️ OrbitSplit <span id="networkBadge" class="badge">TESTNET · no real money</span></h1>
 <p class="tagline">Split any bill, settle on Stellar. Each payer gets a SEP-7 payment
 link any Stellar wallet opens prefilled with their exact share; the memo carries the
 bill id, so who paid is read straight back from Horizon. No accounts, no server,
@@ -406,6 +413,14 @@ function renderBill(bill) {
   }
 }
 
+function syncNetworkBadge(network) {
+  const badge = $("networkBadge");
+  badge.textContent = network === "mainnet" ? "MAINNET · real money" : "TESTNET · no real money";
+  badge.className = "badge" + (network === "mainnet" ? " mainnet" : "");
+}
+$("network").onchange = () => syncNetworkBadge($("network").value);
+$("checkNetwork").onchange = () => syncNetworkBadge($("checkNetwork").value);
+
 function saveState() {
   try {
     localStorage.setItem("orbitsplit-v2", JSON.stringify({
@@ -427,6 +442,7 @@ function restoreState() {
     if (saved.bill) {
       currentBill = saved.bill;
       renderBill(currentBill);
+      syncNetworkBadge(currentBill.network);
       $("checkNetwork").value = currentBill.network;
       $("checkAddr").value = currentBill.organizer;
       $("checkBill").value = currentBill.id;
@@ -443,6 +459,7 @@ function createBill(forcedBillId) {
     return;
   }
   renderBill(currentBill);
+  syncNetworkBadge(currentBill.network);
   $("checkNetwork").value = currentBill.network;
   $("checkAddr").value = currentBill.organizer;
   $("checkBill").value = currentBill.id;
@@ -475,14 +492,17 @@ function syncAssetUi() {
 $("asset").onchange = syncAssetUi;
 
 // ---- settlement check -------------------------------------------------------
+// P0 evidence hardening (mirrors src/split.js verifyPaymentEvidence): a
+// payment credits a share only when network, tx success, payment operation,
+// memo, recipient, asset code+issuer and stroop-exact amount all verify.
+// Every record is shown in the evidence panel with its checks + explorer
+// link; duplicates (same Horizon op id / tx hash op) never double-count.
 async function fetchJson(url) {
   const res = await fetch(url);
   if (!res.ok) throw new Error("Horizon returned HTTP " + res.status + (res.status === 404 ? " (account not found on this network?)" : ""));
   return res.json();
 }
 
-// Payments to the organizer (paginated, newest first), each annotated with
-// its transaction memo. Memo lookup is batched and de-duplicated by hash.
 async function fetchBillPayments(network, organizer, billId) {
   const base = NETWORKS[network].horizon;
   let url = base + "/accounts/" + organizer + "/payments?limit=50&order=desc";
@@ -494,33 +514,67 @@ async function fetchBillPayments(network, organizer, billId) {
     url = next && next.startsWith(base) ? next : null;
     if (data._embedded.records.length < 50) break;
   }
-  const incoming = records.filter((r) => r.type === "payment" && r.to === organizer);
+  const incoming = records.filter((r) => r.to === organizer);
   const hashes = [...new Set(incoming.map((r) => r.transaction_hash))];
-  const memoByHash = new Map();
+  const txByHash = new Map();
   for (let i = 0; i < hashes.length; i += 10) {
     const batch = hashes.slice(i, i + 10);
     const txs = await Promise.all(batch.map((h) => fetchJson(base + "/transactions/" + h).catch(() => null)));
-    batch.forEach((h, k) => memoByHash.set(h, txs[k] ? txs[k].memo : null));
+    batch.forEach((h, k) => txByHash.set(h, txs[k]));
   }
   const seen = new Set();
-  return incoming
-    .filter((r) => memoByHash.get(r.transaction_hash) === billId)
-    .filter((r) => (seen.has(r.id) ? false : (seen.add(r.id), true)))
-    .map((r) => ({
-      from: r.from, amount: r.amount, assetType: r.asset_type,
-      assetCode: r.asset_code || null, assetIssuer: r.asset_issuer || null,
-      hash: r.transaction_hash,
-    }));
+  let duplicates = 0;
+  const payments = [];
+  for (const r of incoming) {
+    const tx = txByHash.get(r.transaction_hash);
+    if (!tx || tx.memo !== billId) continue;
+    const key = r.id ? "op:" + r.id
+      : ["tx", r.transaction_hash, r.from, r.to, r.amount, r.asset_type, r.asset_code, r.asset_issuer].join(":");
+    if (seen.has(key)) { duplicates++; continue; }
+    seen.add(key);
+    payments.push({
+      id: r.id, hash: r.transaction_hash, type: r.type,
+      from: r.from, to: r.to, amount: r.amount,
+      assetType: r.asset_type, assetCode: r.asset_code || null,
+      assetIssuer: r.asset_issuer || null,
+      memo: tx.memo, successful: tx.successful, network,
+      ledger: tx.ledger, createdAt: tx.created_at,
+    });
+  }
+  return { payments, duplicates };
 }
 
-function assetMatches(billAsset, payment) {
-  if (!billAsset || !billAsset.issuer) return payment.assetType === "native";
-  return payment.assetCode === billAsset.code && payment.assetIssuer === billAsset.issuer;
+function verifyEvidence(bill, p) {
+  const asset = (bill && bill.asset) || { code: "XLM", issuer: null };
+  const share = bill ? bill.shares.find((s) => s.payerAddress === p.from) : null;
+  let amountOk = false, exact = false;
+  try {
+    const amt = toStroops(p.amount);
+    amountOk = amt > 0n;
+    exact = Boolean(share) && amt === toStroops(share.amount);
+  } catch { /* invalid amount */ }
+  const assetOk = !asset.issuer
+    ? p.assetType === "native" && !p.assetIssuer
+    : p.assetCode === asset.code && p.assetIssuer === asset.issuer;
+  const checks = {
+    network: p.network === (bill ? bill.network : p.network),
+    "tx successful": p.successful === true,
+    "payment operation": p.type === "payment",
+    memo: Boolean(bill) ? p.memo === bill.id : true,
+    recipient: p.to === (bill ? bill.organizer : p.to),
+    "asset+issuer": assetOk,
+    "exact amount": exact,
+  };
+  const creditable = checks.network && checks["tx successful"] &&
+    checks["payment operation"] && checks.memo && checks.recipient &&
+    checks["asset+issuer"] && amountOk;
+  return { ...p, share, checks, creditable, exact };
 }
 
 $("check").onclick = async () => {
   const out = $("checkOut");
   const network = $("checkNetwork").value;
+  syncNetworkBadge(network);
   const addr = $("checkAddr").value.trim();
   const billId = $("checkBill").value.trim();
   out.replaceChildren(el("p", "Querying Horizon " + network + "…", "hint"));
@@ -533,13 +587,57 @@ $("check").onclick = async () => {
     return;
   }
   try {
-    const payments = await fetchBillPayments(network, addr, billId);
+    const { payments, duplicates } = await fetchBillPayments(network, addr, billId);
     const bill = currentBill && currentBill.id === billId && currentBill.organizer === addr
-      ? currentBill : null;
-    const relevant = payments.filter((p) => assetMatches(bill && bill.asset, p));
+      && currentBill.network === network ? currentBill : null;
+    const pseudoBill = bill || { id: billId, organizer: addr, network,
+      asset: { code: "XLM", issuer: null }, shares: [] };
+    const verified = payments.map((p) => verifyEvidence(pseudoBill, p));
+    const relevant = verified.filter((p) => p.creditable);
+    const rejected = verified.filter((p) => !p.creditable);
     out.replaceChildren();
 
-    if (relevant.length === 0) {
+    const code = pseudoBill.asset.code;
+    const explorer = NETWORKS[network].explorerTx;
+    const txLink = (hash) => {
+      const a = el("a", "explorer tx " + hash.slice(0, 8) + "…");
+      a.href = explorer + hash;
+      a.target = "_blank";
+      a.rel = "noopener";
+      return a;
+    };
+    const evidencePanel = () => {
+      out.appendChild(el("h3", "Payment evidence (" + verified.length + " record(s), " +
+        relevant.length + " verified, " + rejected.length + " rejected, " +
+        duplicates + " duplicate(s) ignored)"));
+      for (const p of verified) {
+        const card = el("div", undefined, "evidence");
+        const head = el("div");
+        head.appendChild(el("strong", (p.share ? p.share.name : "Unknown payer") +
+          " · " + p.amount + " " + code + " "));
+        head.appendChild(el("span", p.creditable ? "✓ verified" : "✗ rejected",
+          p.creditable ? "ok" : "bad"));
+        card.appendChild(head);
+        const meta = el("div", undefined, "checks");
+        meta.append("from "); meta.appendChild(el("code", p.from));
+        meta.append(" → recipient "); meta.appendChild(el("code", p.to));
+        if (pseudoBill.asset.issuer) {
+          meta.append(" · issuer "); meta.appendChild(el("code", pseudoBill.asset.issuer));
+        }
+        meta.append(" · memo " + p.memo + " · " + network +
+          (p.ledger ? " · ledger " + p.ledger : ""));
+        card.appendChild(meta);
+        card.appendChild(el("div",
+          Object.entries(p.checks).map(([k, v]) => (v ? "✓ " : "✗ ") + k).join("  ·  "),
+          "checks"));
+        const linkLine = el("div");
+        linkLine.appendChild(txLink(p.hash));
+        card.appendChild(linkLine);
+        out.appendChild(card);
+      }
+    };
+
+    if (verified.length === 0) {
       out.appendChild(el("p", "No payments with that memo yet. If someone just paid, give Horizon a few seconds and check again.", "wait"));
       return;
     }
@@ -548,26 +646,12 @@ $("check").onclick = async () => {
     for (const p of relevant) {
       const entry = byPayer.get(p.from) || { paid: 0n, hashes: [] };
       entry.paid += toStroops(p.amount);
-      entry.hashes.push(p.hash);
+      if (!entry.hashes.includes(p.hash)) entry.hashes.push(p.hash);
       byPayer.set(p.from, entry);
     }
-    const code = bill ? bill.asset.code : "XLM";
-    const explorer = NETWORKS[network].explorerTx;
-    const txLinks = (hashes) => {
-      const span = el("span");
-      hashes.forEach((h, i) => {
-        if (i) span.append(", ");
-        const a = el("a", "tx " + h.slice(0, 8) + "…");
-        a.href = explorer + h;
-        a.target = "_blank";
-        a.rel = "noopener";
-        span.appendChild(a);
-      });
-      return span;
-    };
 
     if (bill) {
-      let totalDue = 0n, totalPaidKnown = 0n, settledCount = 0;
+      let totalDue = 0n, totalPaidKnown = 0n, settledCount = 0, exactCount = 0;
       const rows = [];
       for (const share of bill.shares) {
         const due = toStroops(share.amount);
@@ -575,21 +659,39 @@ $("check").onclick = async () => {
         const paid = entry ? entry.paid : 0n;
         totalDue += due;
         totalPaidKnown += paid;
-        const status = due === 0n || paid === due ? ["settled", "ok"]
+        const status = due === 0n || paid === due ? ["settled ✓ exact", "ok"]
           : paid > due ? ["overpaid by " + toAmount(paid - due), "wait"]
           : paid > 0n ? ["partial — " + toAmount(due - paid) + " left", "wait"]
           : ["unpaid", "bad"];
         if (paid >= due) settledCount++;
+        if (paid === due) exactCount++;
         const row = el("p");
         row.appendChild(el("strong", share.name));
         row.append(": " + toAmount(paid) + " / " + share.amount + " " + code + " ");
         row.appendChild(el("span", status[0], status[1]));
-        if (entry) { row.append(" · "); row.appendChild(txLinks(entry.hashes)); }
+        if (entry) for (const h of entry.hashes) { row.append(" · "); row.appendChild(txLink(h)); }
         if (!share.payerAddress) row.appendChild(el("span", " (no address on bill — cannot attribute)", "hint"));
         rows.push(row);
       }
       const pct = totalDue === 0n ? 100 : Math.min(100, Number(totalPaidKnown * 10000n / totalDue) / 100);
-      out.appendChild(el("h3", settledCount + "/" + bill.shares.length + " settled · " + pct + "% of " + bill.total + " " + code));
+      const remaining = totalDue > totalPaidKnown ? totalDue - totalPaidKnown : 0n;
+      out.appendChild(el("h3", "Settlement summary · " +
+        (network === "mainnet" ? "MAINNET · real money" : "TESTNET · no real money")));
+      const summary = el("div", undefined, "summary");
+      for (const [label, value] of [
+        ["Settled", settledCount + "/" + bill.shares.length],
+        ["Exact amount", exactCount + "/" + bill.shares.length],
+        ["Paid", toAmount(totalPaidKnown) + " / " + bill.total + " " + code],
+        ["Remaining", toAmount(remaining) + " " + code],
+        ["Percent settled", pct + "%"],
+        ["Verified payments", String(relevant.length)],
+      ]) {
+        const cell = el("div");
+        cell.appendChild(el("b", value));
+        cell.append(label);
+        summary.appendChild(cell);
+      }
+      out.appendChild(summary);
       const bar = el("div", undefined, "bar");
       const fill = el("div");
       fill.style.width = pct + "%";
@@ -602,21 +704,22 @@ $("check").onclick = async () => {
         const row = el("p");
         row.appendChild(el("span", "Unknown payer ", "wait"));
         row.appendChild(el("code", from));
-        row.append(": " + toAmount(entry.paid) + " " + code + " · ");
-        row.appendChild(txLinks(entry.hashes));
+        row.append(": " + toAmount(entry.paid) + " " + code);
+        for (const h of entry.hashes) { row.append(" · "); row.appendChild(txLink(h)); }
         out.appendChild(row);
       }
     } else {
-      out.appendChild(el("h3", relevant.length + " payment(s) with memo " + billId));
+      out.appendChild(el("h3", relevant.length + " verified payment(s) with memo " + billId));
       out.appendChild(el("p", "Create or restore the bill above to match payments to named shares.", "hint"));
       for (const [from, entry] of byPayer) {
         const row = el("p");
         row.appendChild(el("code", from));
-        row.append(": " + toAmount(entry.paid) + " " + code + " · ");
-        row.appendChild(txLinks(entry.hashes));
+        row.append(": " + toAmount(entry.paid) + " " + code);
+        for (const h of entry.hashes) { row.append(" · "); row.appendChild(txLink(h)); }
         out.appendChild(row);
       }
     }
+    evidencePanel();
   } catch (e) {
     out.replaceChildren(el("p", "Horizon query failed: " + e.message, "error"));
   }
