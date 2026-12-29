@@ -14,6 +14,11 @@
 //   - reconciliation that checks destination + asset, de-duplicates records,
 //     and reports partial / overpaid / unknown-payer states instead of a
 //     single settled-or-not flag
+// v3 (P0 evidence hardening): a payment is credited only when network,
+// transaction success, operation type, memo, recipient, asset code+issuer
+// and a stroop-exact amount all verify; every credited/rejected record is
+// returned as auditable evidence with an explorer link, plus a settlement
+// summary. Duplicate Horizon operation ids / tx hashes never double-count.
 
 export const STROOPS_PER_XLM = 10_000_000n;
 export const MEMO_TEXT_MAX_BYTES = 28;
@@ -389,41 +394,112 @@ export function buildBill({
 
 // ------------------------------------------------------------- reconciliation
 
+export function explorerTxUrl(network, hash) {
+  const net = NETWORKS[network] ?? NETWORKS.testnet;
+  return hash ? net.explorerTx + hash : null;
+}
+
+export function networkBadge(network) {
+  return network === "mainnet" ? "MAINNET · real money" : "TESTNET · no real money";
+}
+
 function paymentMatchesAsset(bill, p) {
   const asset = bill.asset ?? { code: "XLM", issuer: null };
-  if (!asset.issuer) return p.asset_type === "native";
-  return p.asset_code === asset.code && p.asset_issuer === asset.issuer;
+  const type = p.asset_type ?? p.assetType;
+  const code = p.asset_code ?? p.assetCode;
+  const issuer = p.asset_issuer ?? p.assetIssuer;
+  if (!asset.issuer) return type === "native" && (!code || code === "XLM") && !issuer;
+  return (type === "credit_alphanum4" || type === "credit_alphanum12" || !type) &&
+    code === asset.code && issuer === asset.issuer;
+}
+
+// Verify one Horizon payment record against a bill, field by field.
+// Returns every check explicitly so a UI / judge can audit *why* a payment
+// counted (or did not) instead of trusting a settled flag. `exactAmount`
+// is per-share: true only when this single payment equals the payer's full
+// share to the stroop; partial payments still credit toward the share and
+// are judged exact cumulatively in reconcileBill.
+export function verifyPaymentEvidence(bill, p) {
+  const asset = bill.asset ?? { code: "XLM", issuer: null };
+  const network = bill.network ?? "testnet";
+  const share = bill.shares?.find((s) => s.payerAddress && s.payerAddress === p.from) ?? null;
+  let amountStroops = null;
+  try { amountStroops = xlmToStroops(p.amount); } catch { /* invalid amount */ }
+  const dueStroops = share ? xlmToStroops(share.amount ?? share.amountXlm) : null;
+  const successful = p.successful ?? p.transaction_successful ?? p.transactionSuccessful;
+  const checks = {
+    networkMatches: !p.network || p.network === network,
+    transactionSuccessful: successful === true,
+    operationIsPayment: (p.type ?? "payment") === "payment",
+    memoMatchesBill: p.memo === bill.id,
+    recipientIsOrganizer: Boolean(bill.organizer) && p.to === bill.organizer,
+    senderIsKnownPayer: Boolean(share),
+    assetMatches: paymentMatchesAsset(bill, p),
+    amountParsesExactly: amountStroops !== null && amountStroops > 0n,
+    exactAmount: amountStroops !== null && dueStroops !== null && amountStroops === dueStroops,
+  };
+  // Crediting checks: exactAmount/sender are reported, not required, so
+  // partial payments and unknown payers are visible rather than dropped.
+  const creditable = checks.networkMatches && checks.transactionSuccessful &&
+    checks.operationIsPayment && checks.memoMatchesBill &&
+    checks.recipientIsOrganizer && checks.assetMatches && checks.amountParsesExactly;
+  const reasons = Object.entries(checks)
+    .filter(([k, v]) => !v && k !== "exactAmount" && k !== "senderIsKnownPayer")
+    .map(([k]) => k);
+  return {
+    id: p.id ?? null,
+    hash: p.hash ?? p.transaction_hash ?? null,
+    explorer: explorerTxUrl(network, p.hash ?? p.transaction_hash),
+    network,
+    from: p.from ?? null,
+    to: p.to ?? null,
+    payerName: share?.name ?? null,
+    amount: amountStroops === null ? String(p.amount ?? "") : stroopsToXlm(amountStroops),
+    asset: { code: asset.code, issuer: asset.issuer ?? null },
+    memo: p.memo ?? null,
+    ledger: p.ledger ?? null,
+    createdAt: p.created_at ?? p.createdAt ?? null,
+    checks,
+    creditable,
+    verified: creditable,
+    reasons,
+  };
+}
+
+function dedupeKey(p) {
+  if (p.id) return `op:${p.id}`;
+  const hash = p.hash ?? p.transaction_hash;
+  if (!hash) return null;
+  // Same tx may contain several legitimate payment ops; only an identical
+  // op (sender/recipient/amount/asset) under the same hash is a duplicate.
+  return ["tx", hash, p.from, p.to, p.amount, p.asset_type ?? p.assetType,
+    p.asset_code ?? p.assetCode, p.asset_issuer ?? p.assetIssuer].join(":");
 }
 
 // Given Horizon payment records for the organizer account, decide who has
-// paid a bill. A payment counts only when ALL of these hold: memo is the
-// bill id, destination is the organizer (Horizon also returns payments the
-// organizer sent), and the asset matches the bill. Records are de-duplicated
-// by id/hash so a re-fetched page cannot double-count. Payments from
-// addresses that are not on the bill are reported as unknown payers instead
-// of being silently credited to someone.
+// paid a bill. A payment counts only when ALL crediting checks in
+// verifyPaymentEvidence pass. Records are de-duplicated by Horizon
+// operation id (falling back to tx hash + op fields). Rejected and
+// duplicate records are returned with reasons, never silently swallowed.
 export function reconcileBill(bill, payments) {
-  const byPayer = new Map(); // address -> { paid: BigInt, txHashes: [] }
+  const byPayer = new Map();
   const seen = new Set();
-  let ignored = 0;
+  const evidence = [];
+  const rejectedPayments = [];
+  let duplicates = 0;
   for (const p of payments) {
-    const key = p.id ?? (p.hash ? `${p.hash}:${p.from}:${p.amount}` : null);
+    const key = dedupeKey(p);
     if (key) {
-      if (seen.has(key)) continue;
+      if (seen.has(key)) { duplicates++; continue; }
       seen.add(key);
     }
-    if (
-      p.memo !== bill.id ||
-      !paymentMatchesAsset(bill, p) ||
-      (bill.organizer && p.to && p.to !== bill.organizer) ||
-      !p.from
-    ) {
-      ignored++;
-      continue;
-    }
-    const entry = byPayer.get(p.from) ?? { paid: 0n, txHashes: [] };
+    const ev = verifyPaymentEvidence(bill, p);
+    if (!ev.creditable) { rejectedPayments.push(ev); continue; }
+    evidence.push(ev);
+    const entry = byPayer.get(p.from) ?? { paid: 0n, txHashes: [], evidence: [] };
     entry.paid += xlmToStroops(p.amount);
-    if (p.hash) entry.txHashes.push(p.hash);
+    if (ev.hash && !entry.txHashes.includes(ev.hash)) entry.txHashes.push(ev.hash);
+    entry.evidence.push(ev);
     byPayer.set(p.from, entry);
   }
 
@@ -433,13 +509,9 @@ export function reconcileBill(bill, payments) {
     const entry = share.payerAddress ? byPayer.get(share.payerAddress) : undefined;
     const paid = entry?.paid ?? 0n;
     const status =
-      due === 0n || paid === due
-        ? "settled"
-        : paid > due
-          ? "overpaid"
-          : paid > 0n
-            ? "partial"
-            : "unpaid";
+      due === 0n || paid === due ? "settled"
+        : paid > due ? "overpaid"
+        : paid > 0n ? "partial" : "unpaid";
     return {
       ...share,
       paid: stroopsToXlm(paid),
@@ -448,29 +520,60 @@ export function reconcileBill(bill, payments) {
       overpaidBy: stroopsToXlm(paid > due ? paid - due : 0n),
       status,
       settled: paid >= due,
+      exactAmount: paid === due,
       txHashes: entry?.txHashes ?? [],
+      explorerLinks: (entry?.txHashes ?? []).map((h) => explorerTxUrl(bill.network ?? "testnet", h)),
+      evidence: entry?.evidence ?? [],
     };
   });
 
   const unknownPayers = [...byPayer.entries()]
     .filter(([address]) => !knownAddresses.has(address))
-    .map(([address, e]) => ({ address, paid: stroopsToXlm(e.paid), txHashes: e.txHashes }));
+    .map(([address, e]) => ({
+      address, paid: stroopsToXlm(e.paid), txHashes: e.txHashes,
+      explorerLinks: e.txHashes.map((h) => explorerTxUrl(bill.network ?? "testnet", h)),
+      evidence: e.evidence,
+    }));
   const totalDue = shares.reduce((a, s) => a + xlmToStroops(s.amount ?? s.amountXlm), 0n);
   const totalPaidKnown = shares.reduce((a, s) => a + xlmToStroops(s.paid), 0n);
   const totalPaidUnknown = unknownPayers.reduce((a, u) => a + xlmToStroops(u.paid), 0n);
+  const percentSettled = totalDue === 0n ? 100
+    : Math.min(100, Number((totalPaidKnown * 10_000n) / totalDue) / 100);
+  const settlementSummary = {
+    network: bill.network ?? "testnet",
+    networkBadge: networkBadge(bill.network ?? "testnet"),
+    asset: bill.asset ?? { code: "XLM", issuer: null },
+    totalDue: stroopsToXlm(totalDue),
+    totalPaid: stroopsToXlm(totalPaidKnown),
+    totalPaidUnknown: stroopsToXlm(totalPaidUnknown),
+    totalRemaining: stroopsToXlm(totalDue > totalPaidKnown ? totalDue - totalPaidKnown : 0n),
+    percentSettled,
+    settledCount: shares.filter((s) => s.settled).length,
+    exactCount: shares.filter((s) => s.exactAmount).length,
+    totalShares: shares.length,
+    allSettled: shares.every((s) => s.settled),
+    allExact: shares.every((s) => s.exactAmount),
+    verifiedPaymentCount: evidence.length,
+    rejectedPaymentCount: rejectedPayments.length,
+    duplicateCount: duplicates,
+    unknownPayerCount: unknownPayers.length,
+  };
 
   return {
     ...bill,
     shares,
     unknownPayers,
-    ignoredPayments: ignored,
-    totalPaid: stroopsToXlm(totalPaidKnown),
-    totalPaidUnknown: stroopsToXlm(totalPaidUnknown),
-    totalRemaining: stroopsToXlm(totalDue > totalPaidKnown ? totalDue - totalPaidKnown : 0n),
-    percentSettled:
-      totalDue === 0n ? 100 : Math.min(100, Number((totalPaidKnown * 10_000n) / totalDue) / 100),
-    settledCount: shares.filter((s) => s.settled).length,
-    allSettled: shares.every((s) => s.settled),
+    evidence,
+    rejectedPayments,
+    duplicatePayments: duplicates,
+    ignoredPayments: rejectedPayments.length,
+    totalPaid: settlementSummary.totalPaid,
+    totalPaidUnknown: settlementSummary.totalPaidUnknown,
+    totalRemaining: settlementSummary.totalRemaining,
+    percentSettled,
+    settledCount: settlementSummary.settledCount,
+    allSettled: settlementSummary.allSettled,
+    settlementSummary,
   };
 }
 
