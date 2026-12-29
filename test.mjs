@@ -15,6 +15,9 @@ import {
   shareMessage,
   reminderMessage,
   ASSET_PRESETS,
+  verifyPaymentEvidence,
+  explorerTxUrl,
+  networkBadge,
 } from "./src/split.js";
 
 // Real addresses from the verified testnet run in evidence.json, plus the
@@ -205,23 +208,23 @@ test("reconcile matches memo + destination + asset, reports partial/overpaid/unk
   });
   const payments = [
     // Ava pays in full.
-    { id: "1", hash: "h1", from: AVA, to: ORGANIZER, amount: "10.0000000", asset_type: "native", memo: bill.id },
+    { id: "1", hash: "h1", from: AVA, to: ORGANIZER, amount: "10.0000000", asset_type: "native", memo: bill.id, successful: true, type: "payment", network: "testnet" },
     // Same record re-fetched on the next Horizon page: must not double-count.
-    { id: "1", hash: "h1", from: AVA, to: ORGANIZER, amount: "10.0000000", asset_type: "native", memo: bill.id },
+    { id: "1", hash: "h1", from: AVA, to: ORGANIZER, amount: "10.0000000", asset_type: "native", memo: bill.id, successful: true, type: "payment", network: "testnet" },
     // Ben pays partially.
-    { id: "2", hash: "h2", from: BEN, to: ORGANIZER, amount: "4.0000000", asset_type: "native", memo: bill.id },
+    { id: "2", hash: "h2", from: BEN, to: ORGANIZER, amount: "4.0000000", asset_type: "native", memo: bill.id, successful: true, type: "payment", network: "testnet" },
     // Chen overpays.
-    { id: "3", hash: "h3", from: CHEN, to: ORGANIZER, amount: "11.0000000", asset_type: "native", memo: bill.id },
+    { id: "3", hash: "h3", from: CHEN, to: ORGANIZER, amount: "11.0000000", asset_type: "native", memo: bill.id, successful: true, type: "payment", network: "testnet" },
     // Wrong memo, wrong destination, wrong asset: none of these count.
-    { id: "4", hash: "h4", from: BEN, to: ORGANIZER, amount: "6.0000000", asset_type: "native", memo: "os-other-zzz999" },
-    { id: "5", hash: "h5", from: ORGANIZER, to: BEN, amount: "6.0000000", asset_type: "native", memo: bill.id },
+    { id: "4", hash: "h4", from: BEN, to: ORGANIZER, amount: "6.0000000", asset_type: "native", memo: "os-other-zzz999", successful: true, type: "payment", network: "testnet" },
+    { id: "5", hash: "h5", from: ORGANIZER, to: BEN, amount: "6.0000000", asset_type: "native", memo: bill.id, successful: true, type: "payment", network: "testnet" },
     {
       id: "6", hash: "h6", from: BEN, to: ORGANIZER, amount: "6.0000000",
       asset_type: "credit_alphanum4", asset_code: "USDC",
-      asset_issuer: ASSET_PRESETS.USDC_TESTNET.issuer, memo: bill.id,
+      asset_issuer: ASSET_PRESETS.USDC_TESTNET.issuer, memo: bill.id, successful: true, type: "payment", network: "testnet",
     },
     // A stranger pays with the right memo: reported, not credited to Ben.
-    { id: "7", hash: "h7", from: ZERO_ACCOUNT, to: ORGANIZER, amount: "6.0000000", asset_type: "native", memo: bill.id },
+    { id: "7", hash: "h7", from: ZERO_ACCOUNT, to: ORGANIZER, amount: "6.0000000", asset_type: "native", memo: bill.id, successful: true, type: "payment", network: "testnet" },
   ];
   const out = reconcileBill(bill, payments);
   assert.deepEqual(out.shares.map((s) => s.status), ["settled", "partial", "overpaid"]);
@@ -247,11 +250,68 @@ test("reconcile settles a USDC bill only with the right issuer", () => {
     payers: [{ name: "Ava", address: AVA }],
   });
   const fakeUsdc = {
-    id: "1", from: AVA, to: ORGANIZER, amount: "100", memo: bill.id,
+    id: "1", hash: "husdc", from: AVA, to: ORGANIZER, amount: "100", memo: bill.id, successful: true, type: "payment", network: "mainnet",
     asset_type: "credit_alphanum4", asset_code: "USDC", asset_issuer: AVA,
   };
   assert.equal(reconcileBill(bill, [fakeUsdc]).allSettled, false);
   const realUsdc = { ...fakeUsdc, id: "2", asset_issuer: ASSET_PRESETS.USDC_MAINNET.issuer };
   assert.equal(reconcileBill(bill, [realUsdc]).allSettled, true);
   assert.match(shareMessage(bill, bill.shares[0]), /100 USDC/);
+});
+
+
+test("P0 evidence: failed / non-payment / wrong-network / wrong-recipient never credit", () => {
+  const bill = buildBill({
+    title: "Team dinner", organizer: ORGANIZER, total: "10", nonce: "p0test",
+    payers: [{ name: "Ava", address: AVA }],
+  });
+  const base = { id: "1", hash: "habc", from: AVA, to: ORGANIZER, amount: "10",
+    asset_type: "native", memo: bill.id, successful: true, type: "payment", network: "testnet" };
+  const good = verifyPaymentEvidence(bill, base);
+  assert.equal(good.creditable, true);
+  assert.equal(good.checks.exactAmount, true);
+  assert.equal(good.explorer, "https://stellar.expert/explorer/testnet/tx/habc");
+  for (const bad of [
+    { ...base, id: "2", successful: false },
+    { ...base, id: "3", successful: undefined },
+    { ...base, id: "4", type: "create_account" },
+    { ...base, id: "5", network: "mainnet" },
+    { ...base, id: "6", to: BEN },
+    { ...base, id: "7", to: undefined },
+    { ...base, id: "8", amount: "10.00000001" },
+    { ...base, id: "9", amount: "0" },
+  ]) {
+    assert.equal(verifyPaymentEvidence(bill, bad).creditable, false, JSON.stringify(bad));
+    assert.equal(reconcileBill(bill, [bad]).allSettled, false);
+  }
+  const out = reconcileBill(bill, [{ ...base, successful: false }]);
+  assert.equal(out.rejectedPayments.length, 1);
+  assert.ok(out.rejectedPayments[0].reasons.includes("transactionSuccessful"));
+  assert.equal(out.settlementSummary.verifiedPaymentCount, 0);
+});
+
+test("P0 dedupe by operation id and by tx hash; partials sum to exact", () => {
+  const bill = buildBill({
+    title: "Team dinner", organizer: ORGANIZER, total: "10", nonce: "p0dup1",
+    payers: [{ name: "Ava", address: AVA }],
+  });
+  const mk = (id, hash, amount) => ({ id, hash, from: AVA, to: ORGANIZER, amount,
+    asset_type: "native", memo: bill.id, successful: true, type: "payment", network: "testnet" });
+  // Same op id re-fetched + same hash/op without id: counted once each.
+  const dup = reconcileBill(bill, [mk("1", "h1", "10"), mk("1", "h1", "10"),
+    mk(undefined, "h2", "10"), mk(undefined, "h2", "10")]);
+  assert.equal(dup.shares[0].paid, "20");
+  assert.equal(dup.duplicatePayments, 2);
+  assert.equal(dup.shares[0].status, "overpaid");
+  // Two partials, neither exact alone, exact cumulatively.
+  const partial = reconcileBill(bill, [mk("1", "h1", "4"), mk("2", "h2", "6")]);
+  assert.equal(partial.allSettled, true);
+  assert.equal(partial.shares[0].exactAmount, true);
+  assert.equal(partial.evidence[0].checks.exactAmount, false);
+  assert.equal(partial.settlementSummary.allExact, true);
+  assert.equal(partial.settlementSummary.percentSettled, 100);
+  assert.equal(partial.settlementSummary.networkBadge, "TESTNET · no real money");
+  assert.equal(networkBadge("mainnet"), "MAINNET · real money");
+  assert.equal(explorerTxUrl("mainnet", "hx"), "https://stellar.expert/explorer/public/tx/hx");
+  assert.equal(partial.shares[0].explorerLinks.length, 2);
 });

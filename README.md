@@ -33,11 +33,17 @@ artifact.
 - **Real address validation**: StrKey base32 + version byte + CRC16 checksum,
   so a one-character typo in the organizer address is caught before links are
   shared instead of sending money to a stranger.
-- **Honest reconciliation**: a payment counts only when memo, destination
-  *and* asset match; records are de-duplicated; each share reports
-  settled / partial / overpaid / unpaid with remaining amounts and tx hashes,
-  and payments from addresses not on the bill are surfaced as unknown payers
-  rather than silently credited to someone.
+- **Evidence-grade reconciliation (P0)**: a payment credits a share only when
+  *all* of these verify — network, transaction success, payment operation
+  type, memo = bill id, recipient = organizer, asset code **+ issuer**, and a
+  stroop-exact amount. Duplicate Horizon operation ids / tx-hash operations
+  never double-count. Every record (credited or rejected, with reasons) is
+  returned as auditable evidence with a stellar.expert explorer link, each
+  share reports settled-exact / partial / overpaid / unpaid, unknown payers
+  are surfaced instead of silently credited, and a settlement summary totals
+  paid / remaining / percent / exact count. The web UI shows the same checks
+  in a payment-evidence panel under a TESTNET/MAINNET badge, so a judge can
+  audit *why* each payment counted instead of trusting a settled flag.
 - **Single-file web UI** (`web/index.html`, no build step, no dependencies):
   create splits, copy payment links or ready-to-paste chat messages, check
   settlement with a progress bar, testnet/mainnet toggle. Your last bill is
