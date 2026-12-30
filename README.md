@@ -24,7 +24,7 @@ Built for **Stellar Hacks: Full Orbit** (Dec 2026) · v4
 >    wrong memo / recipient / issuer / amount / duplicate payments, with reasons
 >    (clearly labeled simulated fixtures, no network).
 > 3. Prefer terminal? `node verify-evidence.mjs` (read-only, no keys) and
->    `npm test` (13/13). Demo video: https://youtu.be/glCJvMdy6dw
+>    `npm test` (13/13). Demo video: https://youtu.be/e_SVnysz8io
 
 ![Itemized bill creation](docs/screenshots/1-bill-creation.png)
 ![SEP-7 payment request](docs/screenshots/2-sep7-request.png)
