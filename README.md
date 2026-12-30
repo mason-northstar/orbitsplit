@@ -72,7 +72,7 @@ npm run demo:v2            # live testnet: weighted split + partial payment
 ```
 
 Web UI: open `web/index.html` in any browser (or serve the folder statically)
-and click **"Load the settled demo bill"**, then **"Check Horizon"**.
+and click **"▶ Load demo + verify on Horizon"**.
 
 ## On-chain evidence (Stellar testnet)
 
