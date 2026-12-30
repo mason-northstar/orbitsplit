@@ -10,6 +10,14 @@ database, no custody — **the chain is the receipt**.
 
 Built for **Stellar Hacks: Full Orbit** (Dec 2026).
 
+> **Judge path (30 seconds):** open the
+> [live demo](https://mason-northstar.github.io/orbitsplit/web/) and click
+> **"▶ Load demo + verify on Horizon"** — it loads a real testnet bill
+> (30 XLM, 3 payers) and re-verifies **3/3 settled, 30/30 XLM** live against
+> Horizon, per-payment checks included. Prefer terminal?
+> `node verify-evidence.mjs` (read-only, no keys) and `npm test` (13/13).
+> Demo video: https://youtu.be/glCJvMdy6dw
+
 ## Who it's for
 
 Friends, roommates, travel groups and small teams who already hold XLM or USDC
