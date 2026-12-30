@@ -2,7 +2,7 @@
   "dependencies": {
     "@stellar/stellar-sdk": "^17.5.0"
   },
-  "description": "Split any bill and settle on Stellar \u2014 SEP-7 payment links + Horizon reconciliation, no accounts and no server",
+  "description": "Verifiable payment distribution on Stellar \u2014 SEP-7 payment requests + evidence-grade Horizon reconciliation, no accounts and no server",
   "engines": {
     "node": ">=18"
   },
@@ -28,5 +28,5 @@
     "verify": "node verify-evidence.mjs"
   },
   "type": "module",
-  "version": "2.1.0"
+  "version": "4.0.0"
 }

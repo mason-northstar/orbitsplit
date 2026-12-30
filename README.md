@@ -1,22 +1,75 @@
-# OrbitSplit — split any bill, settle on Stellar
+# OrbitSplit — verifiable payment distribution on Stellar
 
-OrbitSplit turns "you owe me for dinner" into three taps: the organizer enters
-a bill, each payer gets a **SEP-7 payment link** (`web+stellar:pay?…`) that any
-Stellar wallet opens prefilled with their exact share, and settlement is read
-straight back from **Horizon** payment records. No accounts, no server, no
-database, no custody — **the chain is the receipt**.
+[![CI](https://github.com/mason-northstar/orbitsplit/actions/workflows/ci.yml/badge.svg)](https://github.com/mason-northstar/orbitsplit/actions/workflows/ci.yml)
+
+**Most bill-splitters track who owes whom. OrbitSplit proves who actually paid.**
+
+OrbitSplit is a verifiable payment-distribution tool: an organizer splits a bill
+(equal, weighted, custom or itemized — stroop-exact), each payer gets a **SEP-7
+payment request** pinned to destination, amount, asset+issuer, memo (the bill id)
+and network, and settlement is accepted only when **Horizon evidence verifies every
+field**. A payment with the wrong memo, wrong recipient, wrong issuer or a duplicate
+record is **rejected with the reason shown**; one stroop short is partial, never
+"settled". No accounts, no server, no database, no custody — **the chain is the
+receipt, and the verifier shows its work**.
+
+Built for **Stellar Hacks: Full Orbit** (Dec 2026) · v4
+
+> **Judge path (60 seconds):**
+> 1. Open the [live demo](https://mason-northstar.github.io/orbitsplit/web/) and
+>    click **"▶ Judge demo: load real bill + verify on Horizon"** — it loads the real
+>    testnet bill (30 XLM, 3 payers) and re-verifies **3/3 settled, 30/30 XLM** live
+>    against Horizon, per-payment checks included.
+> 2. Click **"🧪 Rejection walkthrough (test fixtures)"** — the same verifier refuses
+>    wrong memo / recipient / issuer / amount / duplicate payments, with reasons
+>    (clearly labeled simulated fixtures, no network).
+> 3. Prefer terminal? `node verify-evidence.mjs` (read-only, no keys) and
+>    `npm test` (13/13). Demo video: https://youtu.be/glCJvMdy6dw
+
+![Itemized bill creation](docs/screenshots/1-bill-creation.png)
+![SEP-7 payment request](docs/screenshots/2-sep7-request.png)
+![Settlement verified on Horizon](docs/screenshots/3-success-verification.png)
+![Rejection walkthrough](docs/screenshots/4-rejection-matrix.png)
+
+## Verification matrix — what the verifier actually checks
+
+Every claim below is exercised by the unit tests (`npm test`), the live demo bill,
+or the in-page rejection walkthrough. Nothing here is aspirational.
+
+| Check | Rule | Wrong value → |
+|---|---|---|
+| Network | record network = bill network | rejected |
+| Transaction success | Horizon `successful = true` | rejected |
+| Operation type | payment operation only | rejected |
+| Memo | memo = bill id exactly | rejected (other bill's payment) |
+| Recipient | `to` = organizer address | rejected |
+| Asset + issuer | code **and issuer** pinned (XLM = native) | rejected (look-alike token) |
+| Amount parses | stroop-exact decimal, > 0 | rejected |
+| Exact amount | paid = share to the stroop | partial / overpaid, never "settled exact" |
+| Duplicate | same Horizon op id (or tx+op fields) seen twice | counted once |
+| Unknown payer | sender not on the bill | surfaced separately, never credited to a name |
+| Address validity | StrKey base32 + version byte + CRC16 | typo caught before links are shared |
+| Share math | BigInt largest-remainder distribution | shares always sum exactly to total |
+
+## Architecture
 
 ![How OrbitSplit works](docs/architecture.svg)
 
-Built for **Stellar Hacks: Full Orbit** (Dec 2026).
+- **`src/split.js`** — dependency-free core: stroop math, four split modes,
+  StrKey validation, SEP-7 URIs, bill building, evidence-grade reconciliation
+  (`verifyPaymentEvidence` / `reconcileBill`), share/reminder text.
+- **`web/index.html`** — single-file UI, no build step: judge demo, rejection
+  walkthrough, bill creation (incl. itemized), Horizon settlement check with
+  payment-evidence panel. Last bill kept only in localStorage.
+- **`verify-evidence.mjs`** — read-only checker: re-verifies `evidence.json`
+  against Horizon without trusting the file. No keys, nothing sent.
+- **`demo.mjs` / `demo-v2.mjs`** — end-to-end testnet demos (Friendbot-funded).
+- **`test.mjs`** — 13 unit tests over split / URI / reconcile core (CI on push).
 
-> **Judge path (30 seconds):** open the
-> [live demo](https://mason-northstar.github.io/orbitsplit/web/) and click
-> **"▶ Load demo + verify on Horizon"** — it loads a real testnet bill
-> (30 XLM, 3 payers) and re-verifies **3/3 settled, 30/30 XLM** live against
-> Horizon, per-payment checks included. Prefer terminal?
-> `node verify-evidence.mjs` (read-only, no keys) and `npm test` (13/13).
-> Demo video: https://youtu.be/glCJvMdy6dw
+Data flow: split → SEP-7 links travel through any chat app → payers confirm in
+their own wallet → organizer's page reads Horizon payment records → verifier
+accepts/rejects each record with reasons → per-share settled/partial/overpaid
+summary with explorer links.
 
 ## Who it's for
 
@@ -115,8 +168,7 @@ creates fresh Friendbot-funded accounts and a new bill each time.
 
 Working today: everything above, on testnet, with mainnet selectable in the UI
 and in SEP-7 links (untested with real funds — the organizer needs a trustline
-before receiving USDC). Not yet: QR codes for in-person splits, itemized mode
-in the web UI (core + demo only), payer identity binding beyond the paying
+before receiving USDC). Not yet: QR codes for in-person splits, payer identity binding beyond the paying
 address, and signed SEP-7 requests (`origin_domain`). Those are the roadmap,
 in that order.
 
